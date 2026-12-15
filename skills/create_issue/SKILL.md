@@ -128,11 +128,11 @@ Build the body in this structure, then create it (present for review first):
 </details>
 ```
 
+Body goes in a fresh `mktemp` file, never a fixed scratch name (PyAutoBrain#819).
+
 ```bash
-gh issue create --repo <owner/repo> --title "<title>" --body "$(cat <<'ISSUE_EOF'
-<body content>
-ISSUE_EOF
-)"
+body=$(mktemp --suffix=.md)   # parallel sessions share the scratchpad; re-read before use
+gh issue create --repo <owner/repo> --title "<title>" --body-file "$body"
 ```
 
 ### 4. Register the task in active.md (Mind)
@@ -148,6 +148,25 @@ date (schema in [REFERENCE.md](../../REFERENCE.md) → "`active.md` schema"):
 
 `issued:` is the issue's creation date: write it now — `lifecycle.py dates
 --write` can only infer it later, and the dashboard's "Recent" table reads it.
+
+**If nothing will start the task yet** — the caller only files the issue and
+no `/start_dev` routing follows (a community filing, for example) — mark the
+row `status: filed`. If it names repos, write them as a block list with the
+`(no branch …)` marker, so the row claims nothing:
+
+```markdown
+## <task-name>
+- issue: <issue-url>
+- issued: <YYYY-MM-DD>
+- status: filed
+- prompt: active/<filename>
+- repos:
+  - <RepoName> (no branch — filed, not started)
+```
+
+The rules (why an inline or bare repos line blocks other tasks, and what
+must stay out of the marker) are in [REFERENCE.md](../../REFERENCE.md) →
+"Filed, not started (`status: filed`)".
 
 **If the caller is handling registration itself** — e.g. `$start-dev` routing a
 conflicted task to `planned.md` — skip this step and let it register (that
