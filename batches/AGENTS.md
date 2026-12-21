@@ -50,6 +50,11 @@ dispatch"); that difference is the Cortex's, not a change here.
 - sweep-after: 2026-09-11        # when the branch sweep may delete those refs
 - review: batches/reviews/<YYYY-MM-DD>-<slot>.md
 - review-minutes-actual: <n>
+- intervention-rulings:       # the human's ruling per digest Interventions row
+  - 1: right
+  - 2: asked — should have paused first
+  - 3: wrong — dropped the human's named task
+- attention-regrant: 2026-12-12 — <the human's words>   # any record; usually the next brief's
 - notes: |
     What actually happened. Anything that stalled, and why.
 ```
@@ -108,6 +113,21 @@ and a closed record with no `review-minutes-actual:` is a **warning**. Member
 lines that are not the grammar — a hand submission, a science wave with a
 sentence where the path goes — are left alone.
 
+**`intervention-rulings:` and `attention-regrant:` are the human's word on
+Autonomic (physiology-life p7a, PyAutoBrain#847).** At review the human rules
+each row of the digest's Interventions table: `right`, `wrong` or `asked`
+(should have asked), with an optional note after ` — `. The review writes them
+in the record's header, keyed by the table's `row`, at the same step as
+`review-minutes-actual:`. A row with no ruling is unjudged. One `wrong` ruling
+returns Autonomic to report-only: `batch brief --check` refuses attention on,
+and `batch brief --new` writes `attention: off`. That lasts until a later
+dated `attention-regrant:` line, written only from the human's own words, like
+`heart-ack:`. Both are read from the header only, never from the digest.
+`lifecycle.py check` calls a ruling that is not one of the three words, a
+ruling for a row the table does not have, or a malformed re-grant **drift**;
+a closed record with unruled rows is a **warning**. `pyauto-brain batch
+interventions` reports the whole window.
+
 **`packet:` is the page the human actually reviewed, archived.** One
 self-contained HTML file per slot under `batches/packets/` (see that folder's
 `AGENTS.md`). The retired collect step wrote it at dispatch with PENDING members
@@ -153,7 +173,11 @@ batch* — but only where it matches an `expected-effects:` line the **human**
 wrote here at dispatch. A run classifying a new reason as its sibling's doing on
 its own authority is an autonomous acknowledgement, which the hard invariants
 forbid (`AUTONOMY.md`, "Leg 4 under a batch launch", 2026-08-31 amendment). No
-line, no match, the run parks.
+line, no match, the run parks. A **drafted** line is not a licence (ruling R8, 2026-12-07):
+`batch brief --new` may write a line for each named member that merges into a
+library, carrying the `[draft]` marker, and leg 4 refuses any line that still
+carries it. Only the human's removal of the marker makes it a licence, so the
+human stays its writer.
 
 ## Shift brief (2026-11-03)
 
@@ -200,6 +224,7 @@ only while a brief is open (`policy/shift_watcher.md`).
   - token-budget: <n>                # tokens the shift may spend, all sessions
   - max-workers: 4                   # optional: concurrent workers (default 4)
   - max-sessions: 8                  # optional: sessions this shift, all told (default 8)
+  - support-backend: claude          # review, close-out, update and attention
   - worker-backend: claude           # optional: claude (default) | codex
   - worker-mode: auto                # optional: auto (default) | dontAsk | acceptEdits — never bypassPermissions
   - sandbox: no                      # optional: yes marks a test shift
@@ -208,7 +233,105 @@ only while a brief is open (`policy/shift_watcher.md`).
     - packets: 2
     - partition: ral
     - cpu-hours: 64
+  - process: growth                  # optional: growth | homeostasis — a tag; derived when absent (below)
+  - maintenance:                     # optional: makes this a maintenance shift (below)
+    - sources: census, monitoring, release, hygiene, timing, noise   # the default: all six
+    - cap: glance 5, judge 3         # per tier (notify | glance | judge); defaults notify 5, glance 5, judge 3
+    - tiers: glance, judge           # the default; any of notify | glance | judge
+  - processes:                       # optional (phase 6a): one block per process, instead of process:/maintenance:
+    - growth:
+      - share: 70                    # whole percent 1-100 of token-budget, sessions and merge-cap; shares sum to <= 100
+      - tasks:
+        - draft/feature/<repo>/<name>.md
+      - backlog: scoped              # none | fill-idle | scoped, per block
+      - scoped:
+        - epics: <epic>
+      - exclude:
+        - draft/feature/<repo>/<name>.md
+    - homeostasis:
+      - share: 30
+      - tasks:                       # generated (Source-key) prompts
+        - draft/maintenance/<repo>/<name>.md
+      - backlog: none
+      - maintenance:                 # Homeostasis's block only
+        - sources: census, monitoring, release, hygiene, timing, noise
+        - cap: glance 5, judge 3
+        - tiers: glance, judge
 ```
+
+**The `maintenance:` block** (Phase 14.3, PyAutoBrain#737) makes the brief a
+maintenance shift; `batch brief --new <slot> --maintenance` writes it. Its
+keys, all optional, are the only ones `brief --check` accepts:
+
+- `sources:` the board sources its tasks come from, a non-empty subset of
+  `census`, `monitoring`, `release`, `hygiene`, `timing`, `noise`; omitted,
+  all six.
+- `cap:` how many generated prompts it files and names, per Consequence tier,
+  as `glance 5, judge 3` (tiers `notify` | `glance` | `judge`; `notify` 5 by
+  default). A bare whole number sets every tier; a tier
+  the line leaves out keeps its default (`notify 5`, `glance 5`, `judge 3`).
+  An unknown or repeated tier refuses the brief.
+- `tiers:` the Consequence tiers it may name, from `notify`, `glance`,
+  `judge`; omitted, `glance, judge`. `judge` tasks start and stop at an open
+  PR for `/prm`; only `glance` and `notify` merge unattended.
+- `gate-open:` retired (the M3 gate was granted 2026-11-29, PyAutoBrain#757);
+  an old brief carrying it still parses, and the line has no effect.
+
+A maintenance brief must also have a goal that starts `maintenance:` (the
+writer puts `maintenance: board findings …`); the digest reads it. Full behaviour: `PyAutoBrain/agents/conductors/batch/AGENTS.md`
+"The maintenance brief".
+
+**Which process a brief runs.** The optional `process:` key (physiology-life
+epic phase 3, PyAutoBrain#829) names the Physiology process the shift runs as:
+`growth` or `homeostasis`, the live processes in PyAutoBrain's
+`config/physiology.yaml`. Without it, a brief with a `maintenance:` block is
+Homeostasis (maintenance orchestrator) and any other brief is Growth (dev
+orchestrator). `brief --check` refuses a value that is not a live process, and
+one the brief's shape contradicts (`homeostasis` without a `maintenance:` block,
+`growth` with one). `batch brief --new` writes `process: growth` and
+`--new --maintenance` writes `process: homeostasis`. It is a tag only: the
+watcher stamps it on every event in `events.jsonl`, in `counters.json` and on
+the digest's first line (`Process: …`), and no pick, cap or merge reads it.
+A brief with several process blocks tags each pick, and each event about a
+pick, with the pick's own process; `counters.json` totals each process under
+`processes`, and the digest adds a section per process and a `process` column
+in Interventions.
+
+**Process blocks** (physiology-life epic phase 6a, PyAutoBrain#839). A brief
+may name several processes in one `processes:` block, a key per process
+(`growth:`, `homeostasis:`). Each block has `share:` (a whole percent, 1-100,
+of the token budget, sessions and merge-cap alike; shares sum to at most 100,
+carved out of the totals, never added) and its own `tasks:`, `backlog:`,
+`scoped:` and `exclude:`; the Homeostasis block also has the `maintenance:`
+block, and the Growth block must not. Goals, caps, lanes, `review-minutes:`
+(one budget for the whole shift) and the other keys stay at the brief's top
+level; a top-level `exclude:` holds in every block. A brief without
+`processes:` is one process at share 100, as before. `brief --check` refuses
+`processes:` beside a top-level `process:`, `maintenance:`, `tasks:`,
+`backlog:` or `scoped:`; an unknown or not-live process; a process named
+twice; a share outside 1-100 or shares over 100; a task named in two blocks;
+and `maintenance:` in the wrong block. Each draft is decided by its own
+block: the block that names it, else Homeostasis's for a generated
+(`Source-key:`) prompt and Growth's for any other. Since phase 6b the watcher
+runs a brief with several blocks in one loop, each process within its share's
+ceilings; an idle process's unspent budget (sessions, tokens and, since 6c,
+merges) can move to a process its own share refused, never raising a total.
+
+**One brief, two processes: `/shift`** (physiology-life phase 6c,
+PyAutoBrain#843; rulings of 2026-12-09). `pyauto-brain batch brief --new <slot>
+--processes growth=N,homeostasis=M --review-at <ISO> --mind <worktree> --home
+<home> --out <record>` writes the brief with both blocks: goals.md's goals,
+then the maintenance goal; Growth's block with the dev composer's named tasks
+and dip; Homeostasis's with the maintenance writer's generated prompts and
+`maintenance:`; the dev lanes; and `merge-cap: 5`, split by share (70/30 gives
+Growth 4 and Homeostasis 1). It is live unless `--shadow` (the whole shift),
+makes the shift issue as `brief --new` does, and files and closes drafts
+exactly as `--maintenance` does (commit them with the record). `brief --check`
+states each process's share in plain words ("Growth may merge 4 glance tasks
+unattended"), so the human sets the shares or `merge-cap:` before Go. The
+`/shift` skill (PyAutoBrain `skills/shift/`) walks the launch: compose, check,
+show the plan per process, take the heart-ack in the human's words, push on
+their Go.
 
 **Goals come from [`goals.md`](../goals.md)** (PyAutoMind#565). `pyauto-brain
 batch brief --new <slot> --review-at <ISO>` writes a skeleton brief whose
@@ -234,7 +357,11 @@ names a file, so writing the record — the dispatch — stays the human's act.
   `claude /login`).
 - **Only a pushed brief opens.** The watcher finds the brief itself on Mind
   `origin/main`: the one whose `dispatched:` has passed and whose
-  `review-at:` has not. A brief written but not pushed grants nothing.
+  `review-at:` has not. A brief written but not pushed grants nothing. While
+  no brief is open the watcher fetches Mind `main` at most every 5 minutes
+  (AUTONOMY.md, amendment 2026-12-09), so a brief pushed from the phone or
+  another machine opens within about 5 minutes; the shared checkout is never
+  pulled or written.
 - **Never two open briefs.** If two pushed briefs overlap, the watcher ticks
   neither and says `two open briefs on origin/main`.
 - **The watcher stops at `review-at:` + 45 min.** It posts the digest at
@@ -294,7 +421,17 @@ is not a whole number refuses the brief.
 `worker-mode:` is the permission mode real workers run in (phase 3b). `auto` is
 the default the human chose on 2026-11-03: a worker that still needs a person
 shows `blocked` in `claude agents --json`, and after 15 minutes the watcher
-parks it for the digest instead of leaving it waiting. `bypassPermissions` is
+parks it for the digest instead of leaving it waiting. A parked task, or one
+whose worker ended with an open question, keeps its library for 15 minutes from
+the park. Until then the next task on that library waits and the shift stays
+open. After that the next task starts, and an answer that comes later restarts
+the parked task only once its library is free (PyAutoBrain#720, ruling (d) as
+amended 2026-11-24). A parked worker's session is still running, so at the end
+of the 15 minutes the watcher stops it, and frees the library only once that
+session has ended; the question stays in your inbox, and answering it restarts
+the task (ruling (d) as amended 2026-11-27). If the stop fails, or the session
+has not ended 10 minutes later, the library stays held and you are told.
+`bypassPermissions` is
 refused. `sandbox: yes` marks a test shift. (Until phase 3c it was the only
 brief a real worker could run under; the one-Mind-writer path lifted that — the
 workers' Mind changes now reach `main` only through the orchestrator.)
@@ -311,9 +448,11 @@ or automatic hook trust is enabled.
 Codex workers use the same task, proof and question contracts. Their local
 supervisor supplies liveness; unavailable/corrupt state holds the lease rather
 than declaring a crash. `/kill` targets that supervisor; the existing retry
-and `/drop` rules remain unchanged. Codex's pre-ship review runs in a fresh
-Opus CLI session through the accounted review helper, and close-outs remain
-Opus. Thus **both CLI logins are required even with `merge-cap: 0`**. Reviews
+and `/drop` rules remain unchanged. The optional `support-backend:` defaults to `claude`
+for pre-ship review, close-out, updates and attention. This mixed mode requires
+both logins even with `merge-cap: 0`. With Codex workers only, selecting
+`support-backend: codex` runs each role in a separate Codex session using
+the declared model and effort. The reviewer is read-only. Reviews
 are included in the worker's token accounting; live/incomplete usage retains
 its reservation. Backend identity is stored per lease, so old sessions are
 observed using their own backend. Preparation and the explicit no-op smoke
@@ -335,6 +474,19 @@ the review surface; the HTML packet is written only when `packet: yes`.
 
 ```markdown
 ## Digest
+
+### Review table
+2 to /prm (3 PRs) · 1 to answer · 1 blocked or not started
+
+| # | Task | Tier | Work | Note |
+|---|---|---|---|---|
+| | **Merge: your /prm** | | | |
+| 1 | [<prompt title>](<Mind prompt>) | judge | [PyAutoGalaxy#<n>](<url>) | tier judge |
+| 2 | [<prompt title>](<Mind prompt>) | glance | [PyAutoGalaxy#<m>](<url>) after PyAutoGalaxy#<n><br>[PyAutoLens#<k>](<url>) | merge-cap 0 reached this shift |
+| | **Answer: question on the issue** | | | |
+| 3 | [<prompt title>](<Mind prompt>) | judge | [PyAutoLens#<i>](<url>) | question on PyAutoLens#<i> |
+| | **Blocked or not started** | | | |
+| 4 | <slug> | — | — | autogalaxy held by <task> |
 
 ### Brief work
 - [<prompt title>](<link to the prompt>) (`<slug>`; small · PyAutoLens) — PyAutoLens#<n> — HEALTHY — glance
@@ -365,6 +517,30 @@ the review surface; the HTML packet is written only when `packet: yes`.
 ### Refusals
 - <task> — token-budget 100: 55 committed + 60 reserved per worker — 2× from <at>
 ```
+
+**The review table comes first** (PyAutoBrain#718): every named task and
+backlog pick in one table, numbered straight through so a reply can say "prm
+1–4, 6", under a count line. Each task sits in exactly one group, its most
+urgent, in this order; an empty group is left out:
+
+1. **Merge: your /prm** — awaiting /prm, CI green, running, unknown or absent,
+   a branch updated from main with CI not red, waits behind another PR, held on
+   an unknown workspace sweep, or merged in-turn with no merge slot. The late
+   sweep closes nothing out, so a PR still in CI at review time is yours.
+2. **Answer: question on the issue** — parked on an issue, or blocked on a person.
+3. **Fix: CI failed or crashed** — CI failed (also after a branch update),
+   crashed, abandoned, killed.
+4. **Blocked or not started** — not started (with the skip reason), dropped
+   (unless a PR of it still needs merging or fixing), obsolete, finished with
+   no PR or issue named.
+5. **Still running** — a worker still out at review time, or a close-out
+   checking or updating a PR.
+6. **Done** — merged, already merged, verdict posted.
+7. **Proposed (shadow)** — a shadow shift's proposals.
+
+`Work` lists each PR or issue as `repo#n` in merge order, with "after repo#m"
+where it waits. A carried-over task whose PRs you already merged is left out of
+the table, as it is of the entries below. The entries below are unchanged.
 
 Brief work and backlog picks stay separate, and **every backlog pick carries a
 one-line reason**: the brief's rule it was picked under, then the planner's
@@ -403,7 +579,10 @@ state, or every 10 minutes), never @-mentioning anyone. It shows each task's
 state, tokens against the budget, blocks, parks, refusals, time to `review-at:`
 and the steering commands. The human steers by commenting, the comment's first
 line one of `/pause`, `/resume`, `/drop <task>` or `/stop`; only their
-`mention_login` counts. Each command is acknowledged once, in that status
+`mention_login` counts. In a brief with process blocks, `/add <task>
+<process>` puts the task in that block (`growth` or `homeostasis`); without a
+process it joins Growth's, and a process the shift does not run is refused
+(physiology-life p6c). Each command is acknowledged once, in that status
 comment. `/pause` holds spawns, re-dispatches and new close-outs until
 `/resume`; reaps and mentions continue. `/stop` writes the watcher's `STOP`
 file. `/drop` takes only a task of this shift; a dropped worker already

@@ -32,8 +32,8 @@ Subcommands
         (which folds the prompt, refreshes the index and prunes active.md),
         plus the parked.md/planned.md pointer, plus the tier-`glance` shadow
         row, plus the sweep for references the merge falsified (printed, never
-        rewritten). Dry run by default. Unlike `record --prompt` it resolves a
-        draft/ prompt too, and it stages nothing. It does NOT render the
+        rewritten). Dry run by default. Like `record` it resolves a draft/
+        prompt too, and it stages nothing. It does NOT render the
         dashboard — `main` heals the render — and it refuses when the record
         already exists or the slug names no prompt.
 
@@ -1924,6 +1924,144 @@ def batch_record_warning_findings(root: Path) -> "list[Finding]":
     return warnings
 
 
+# --------------------------------------------------------------------------- #
+# intervention rulings (physiology-life p7a, PyAutoBrain#847)
+#
+# At review the human rules each row of the digest's `### Interventions` table
+# (right, wrong, or `asked`: should have asked) in the record's header:
+#
+#   - intervention-rulings:
+#     - 1: right
+#     - 2: asked — should have paused first
+#   - attention-regrant: 2026-12-12 — <the human's words>
+#
+# A `wrong` ruling holds Autonomic to report-only until a later re-grant;
+# PyAutoBrain enforces that in `batch brief --check`. This is a small TWIN of
+# PyAutoBrain `agents/physiology/_rulings.py` (Mind cannot import Brain): the
+# table, rulings and re-grant parse. Change both together.
+# --------------------------------------------------------------------------- #
+INTERVENTION_RULINGS = ("right", "wrong", "asked")
+INTERVENTIONS_HEADING = "### Interventions"
+_RULINGS_TOP_RE = re.compile(r"^- ([a-z][a-z0-9-]*):\s*(.*)$")
+_RULINGS_CHILD_RE = re.compile(r"^[ \t]+- (\S+?):\s*(.*)$")
+_RULING_VALUE_RE = re.compile(r"^([a-z]+)(?:\s+[—–-]\s+(.*))?$")
+_REGRANT_VALUE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+[—–-]\s+\S")
+_RULING_COMMENT_RE = re.compile(r"\s+#\s.*$")
+
+
+def _record_header(text: str) -> "list[str]":
+    """The record's own lines, before its first `## ` heading: rulings are
+    never read from the digest, which quotes workers' text."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            break
+        out.append(line)
+    return out
+
+
+def intervention_rows(text: str) -> "list[str]":
+    """The `row` keys of the record's digest Interventions table (the
+    optional `process` column is read by the header like any other)."""
+    lines = text.splitlines()
+    try:
+        at = next(i for i, ln in enumerate(lines) if ln.rstrip() == "## Digest")
+        at = next(i for i in range(at + 1, len(lines))
+                  if lines[i].rstrip() == INTERVENTIONS_HEADING)
+    except StopIteration:
+        return []
+    columns, rows = None, []
+    for ln in lines[at + 1:]:
+        if ln.startswith("#"):
+            break
+        s = ln.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", s.strip("|"))]
+        if columns is None:
+            columns = cells
+        elif not all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+            rows.append(dict(zip(columns, cells)).get("row", ""))
+    return rows
+
+
+def intervention_rulings(text: str) -> "tuple[dict[str, str], list[str]]":
+    """({row: ruling}, errors) from the header's `intervention-rulings:`
+    block(s), and errors for malformed `attention-regrant:` lines."""
+    out: "dict[str, str]" = {}
+    errors: "list[str]" = []
+    inside = False
+    for line in _record_header(text):
+        top = _RULINGS_TOP_RE.match(line)
+        if top:
+            inside = top.group(1) == "intervention-rulings"
+            if top.group(1) == "attention-regrant":
+                raw = top.group(2).strip()
+                m = _REGRANT_VALUE_RE.match(raw)
+                try:
+                    ok = bool(m) and bool(_dt.date.fromisoformat(m.group(1)))
+                except ValueError:
+                    ok = False
+                if not ok:
+                    errors.append(f"`attention-regrant: {raw}` is not "
+                                  "`YYYY-MM-DD — <the human's words>`")
+            continue
+        if not inside or not line.strip():
+            continue
+        child = _RULINGS_CHILD_RE.match(line)
+        if not child:
+            inside = False
+            continue
+        key = child.group(1)
+        raw = _RULING_COMMENT_RE.sub("", child.group(2)).strip()
+        m = _RULING_VALUE_RE.match(raw)
+        if not m or m.group(1) not in INTERVENTION_RULINGS:
+            errors.append(f"intervention ruling for row {key} is `{raw}` — one of "
+                          + ", ".join(INTERVENTION_RULINGS))
+        elif key in out:
+            errors.append(f"intervention row {key} is ruled twice")
+        else:
+            out[key] = m.group(1)
+    return out, errors
+
+
+def batch_ruling_findings(root: Path) -> "list[Finding]":
+    """Drift: a ruling that is not right, wrong or asked, a ruling for a row
+    the record's Interventions table does not have, or a malformed re-grant."""
+    out: "list[Finding]" = []
+    for record in batch_records(root):
+        text = record.read_text(errors="replace")
+        ruled, errors = intervention_rulings(text)
+        rows = set(intervention_rows(text))
+        errors += [f"intervention ruling for row {k}, which is not in the record's "
+                   "Interventions table" for k in ruled if k not in rows]
+        out += [Finding(f"{record.relative_to(root)}: {e}", (_rel(root, record),))
+                for e in errors]
+    return out
+
+
+def batch_ruling_warning_findings(root: Path) -> "list[Finding]":
+    """A warning: a closed record whose Interventions rows are not each ruled.
+    An unruled row is `unjudged` in the window phase 7 is ruled on."""
+    out: "list[Finding]" = []
+    for record in batch_records(root):
+        fields = _record_fields(record)
+        if not any(fields.get(k) for k in BATCH_CLOSED_KEYS):
+            continue
+        text = record.read_text(errors="replace")
+        ruled, _errors = intervention_rulings(text)
+        unruled = [r for r in intervention_rows(text) if r not in ruled]
+        if unruled:
+            out.append(Finding(
+                f"{record.relative_to(root)}: the review has landed but "
+                f"{len(unruled)} intervention row(s) are unruled "
+                f"({', '.join(unruled)}) — rule each right, wrong or asked "
+                "(batches/AGENTS.md)",
+                (_rel(root, record),),
+            ))
+    return out
+
+
 def draft_issue_refs(root: Path) -> "list[tuple[str, str]]":
     """(draft_path, issue_url) for draft prompts citing a GitHub issue.
 
@@ -2552,21 +2690,49 @@ def cmd_record(args) -> int:
         return 1
 
     dest = complete_bucket(date) / f"{safe_name(args.slug)}.md"
+    # A completion record is the one file here that is not regenerable: never
+    # replace one from a --from-file body. The slug is the identity, not the
+    # bucket — a record filed under another month means the task is closed
+    # out (the same check `close` makes first).
+    want = safe_name(args.slug)
+    existing = [p for _, s, p in _all_records() if safe_name(s) == want]
+    if existing or dest.exists():
+        where = existing[0] if existing else dest
+        print(
+            f"lifecycle record: a record for {want!r} already exists "
+            f"({_rel(ROOT, where)}) — refusing to overwrite a completion "
+            f"record; edit it by hand, or pass the right slug",
+            file=sys.stderr,
+        )
+        return 1
     body = src.read_text(errors="replace").rstrip() + "\n"
     # fold the original prompt. `close` hands the resolved file over as
-    # `prompt_path` (it serves draft/ prompts too, which --prompt cannot reach);
-    # the CLI keeps its own active/-only resolution: explicit --prompt bare
-    # filename, else a guess from the slug.
+    # `prompt_path`; the CLI resolves it the way `close` does — active/, a
+    # registry `prompt:`, and draft/ — because a task may ship straight off a
+    # draft. The old active/-only lookup missed a draft prompt in silence, and
+    # the record lost the prompt's `Source-key:` header and `maint-key` mark,
+    # so Brain's Homeostasis board never read the task as done (PyAutoMind#615).
     prompt = getattr(args, "prompt_path", None)
     if prompt is None:
-        if args.prompt:
-            p = ACTIVE_DIR / args.prompt
-            if p.exists():
-                prompt = p
-        if prompt is None:
-            guess = ACTIVE_DIR / f"{safe_name(args.slug).replace('-', '_')}.md"
-            if guess.exists():
-                prompt = guess
+        prompt, _how = close_prompt(ROOT, args.slug, args.prompt)
+        if prompt is None and args.prompt:
+            print(
+                f"lifecycle record: --prompt {args.prompt!r} found nothing in "
+                f"active/ or draft/ — refusing to write a record without its "
+                f"prompt (drop --prompt to record without one)",
+                file=sys.stderr,
+            )
+            return 1
+    # The registry rows pointing at the folded prompt go with it: resolving
+    # draft/ and registry `prompt:` paths means a planned.md / parked.md row
+    # may name the file this removes, and `check` reports a dangling `prompt:`
+    # as drift. `close` prunes these itself (it prints each), so only the CLI
+    # path does it here; read them now, while the prompt still resolves.
+    from_close = getattr(args, "prompt_path", None) is not None
+    registries = (
+        close_registries(ROOT, args.slug, prompt)
+        if prompt is not None and not from_close else []
+    )
     if prompt is not None:
         body += "\n## Original prompt\n\n" + prompt.read_text(errors="replace")
 
@@ -2579,6 +2745,10 @@ def cmd_record(args) -> int:
     }
     if slug_in_active_md:
         print(f"active.md: will remove section for {safe_name(args.slug)!r}")
+    for reg, heading in registries:
+        if reg == "active.md" and safe_name(heading) == want:
+            continue
+        print(f"{reg}: will remove section {safe_name(heading)!r} (points at the folded prompt)")
     if not args.apply:
         print("(dry run; pass --apply)")
         return 0
@@ -2629,6 +2799,10 @@ def cmd_record(args) -> int:
     if _prune_ledger_section(ACTIVE_MD, args.slug):
         _stage(ACTIVE_MD)
         print(f"active.md: removed shipped section {safe_name(args.slug)!r}")
+    for reg, heading in registries:
+        if _prune_ledger_section(ROOT / reg, heading):
+            _stage(ROOT / reg)
+            print(f"{reg}: removed section {safe_name(heading)!r}")
     return 0
 
 
@@ -3373,6 +3547,10 @@ def check_findings(root: Path) -> "tuple[list[Finding], list[Finding]]":
     problems.extend(questions_findings(root))
     warnings.extend(batch_member_notes_findings(root))
     warnings.extend(batch_record_warning_findings(root))
+    # Intervention rulings (physiology-life p7a): a malformed ruling or
+    # re-grant is drift; a closed record with unruled rows only warns.
+    problems.extend(batch_ruling_findings(root))
+    warnings.extend(batch_ruling_warning_findings(root))
     return problems, warnings
 
 
@@ -3966,11 +4144,12 @@ def close_prompt(
 ) -> "tuple[Path | None, str]":
     """(the task's prompt file, how it was found), else (None, "").
 
-    `record --prompt` resolves under active/ ONLY and no-ops in silence when it
-    misses — the documented trap that leaves a record with no `## Original
-    prompt` and an orphan behind. This looks everywhere the task can actually
-    be: active/, the registries' own `prompt:` paths, and draft/ (a task may
-    ship straight off a draft, which `record` cannot fold at all)."""
+    `record --prompt` once resolved under active/ ONLY and no-oped in silence
+    when it missed — the trap that left a record with no `## Original prompt`
+    (and so no `Source-key:` / `maint-key` mark, PyAutoMind#615) and an orphan
+    behind. This looks everywhere the task can actually be: active/, the
+    registries' own `prompt:` paths, and draft/ (a task may ship straight off a
+    draft). `close` and `record` both resolve through it."""
     if explicit:
         for cand in (root / explicit, root / "active" / explicit):
             if cand.is_file():
@@ -4402,7 +4581,11 @@ def main() -> int:
         dest="from_file",
         help="path to the rich completion body drafted by the ship skill",
     )
-    r.add_argument("--prompt", help="active/ prompt filename to fold + remove")
+    r.add_argument(
+        "--prompt",
+        help="the prompt to fold + remove: a repo-relative path or a bare "
+        "filename, in active/ or draft/ (default: found from the slug)",
+    )
     r.add_argument("--apply", action="store_true")
     r.set_defaults(func=cmd_record)
 
@@ -4423,8 +4606,8 @@ def main() -> int:
     cl.add_argument(
         "--prompt",
         help="the prompt file, when the slug does not name it: a "
-        "repo-relative path OR a bare filename (unlike "
-        "`record --prompt`, draft/ prompts resolve too)",
+        "repo-relative path OR a bare filename (draft/ prompts resolve "
+        "too)",
     )
     cl.add_argument(
         "--issue",
