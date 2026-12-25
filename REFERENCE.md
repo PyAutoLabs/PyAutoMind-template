@@ -671,6 +671,47 @@ the known harness and mark the session ID unavailable; omit the field when even
 the harness is unknown. Never infer a provider or invent an ID. Existing values
 and historical session records remain valid and are preserved verbatim.
 
+`repos:` is always the block list above, one `  - <RepoName>…` line per repo.
+An inline `- repos: A, B` line is not the schema: the two claim readers
+(Brain's `_claims.py` and `worktree.sh`) do not read it the same way, so a row
+written that way can hold repos one reader thinks are free.
+
+#### Filed, not started (`status: filed`)
+
+A row can register an issue before anyone starts it, for example a community
+filing whose work waits for a later `/start_dev`. Such a row has no
+`worktree:` and no branch, so every repo it lists carries the
+`(no branch …)` marker:
+
+```markdown
+## <task-name>
+- issue: https://github.com/<owner>/<repo>/issues/<n>
+- issued: YYYY-MM-DD
+- status: filed
+- prompt: active/<file>.md
+- repos:
+  - <RepoName> (no branch — filed, not started)
+  - <RepoName> (no branch — filed, not started; suggested feature/<branch-name>)
+```
+
+- **What the marker means.** The repo is named for the reader, not claimed.
+  A repos line whose branch text starts `(no branch` holds nothing, so planned
+  tasks and shift workers can still take the repo (PyAutoBrain#742). Without
+  the marker a bare repos line is read as a claim, and a filed row can block
+  every task that needs the same library.
+- **Keep `": "` off the whole line.** Both readers take whatever follows the
+  first `": "` on a repos line as the branch name, so
+  `PyAutoFit (no branch: filed)` reads as a branch called `filed)`, and
+  `PyAutoFit (no branch — filed) primary: yes` as a branch called `yes`.
+  Either one is a claim. Use a dash or a semicolon, and put any extra words
+  (primary repo, suggested branch) inside the brackets.
+- **`repos:` is optional on a filed row.** Leave it out when the repos are not
+  known yet.
+- **When the task starts,** whoever claims a repo writes the real claim,
+  `  - <RepoName>: feature/<branch-name>`, and deletes that repo's marker
+  line, along with setting `status:` and `worktree:`. A marker line left next
+  to a real claim is stale: it holds nothing, but delete it.
+
 
 #### The PR keys (`library-pr:` / `workspace-pr:`)
 
@@ -738,9 +779,13 @@ The division of labour is deliberate and this is the whole of it:
 - `/prm` close-out carries any uncleared, well-formed `pending-release:` from
   the `active.md` row into the completion record, so the obligation outlives
   the row.
-- **`/review_release` step 6, the "Live run" branch, clears it** — that is the
-  one step in the organism that establishes a release actually published. It
-  runs one verb:
+- **`release_clear.yml` clears it after every live release.** PyAutoHands'
+  release workflow dispatches it with the version once the release has
+  published, and a daily run against `latest` catches a missed dispatch. Until
+  2026-12-18 only `/review_release` step 6 cleared it, which nightly releases
+  never run, so 42 released lines piled up (PyAutoMind#639). Step 6 now checks
+  the workflow ran, and is the place to clear by hand if it failed. Both run
+  one verb:
 
   ```bash
   python3 scripts/lifecycle.py clear-released --version <v>            # dry run
@@ -756,8 +801,9 @@ The division of labour is deliberate and this is the whole of it:
   labelled PRs the ledger never linked. `--apply` and `--remove-labels` are
   separate opt-ins; the default prints the plan and the `gh` commands. Nothing
   else may clear the key: a release that was dispatched is not a release that
-  published. (PyAutoHands' release workflow also runs the label half after a
-  successful publish; the Mind half stays with this step.)
+  published, and containment in the published tag is the proof. (PyAutoHands'
+  release workflow runs the label half itself; `release_clear.yml` runs the
+  Mind half, `--apply` without `--remove-labels`.)
 - `lifecycle.py check` **errors** on a `pending-release:` value that is not
   `<published-repo>@https://github.com/<owner>/<same-repo>/pull/<n>` — a
   malformed line, a placeholder, or a non-published repo can never be
@@ -775,7 +821,7 @@ only** — it never calls `gh` at render time, and it says so in its own blurb.
 The Brain board's live query stays the fresh view; the dashboard section is the
 view that works offline, in CI, and on a phone, and that says what the Mind
 *believes* rather than what GitHub *currently reports*. When the two disagree,
-GitHub is right and the ledger needs a `/review_release` pass.
+GitHub is right: run `release_clear.yml` (or the verb by hand) for that release.
 
 ### Task dates
 
@@ -857,8 +903,8 @@ and, appended by `lifecycle.py record`, the original prompt:
 - library-pr: <url> [, <url>]
 - workspace-pr: <url> [, <url>]
 - pending-release: <lib>@<pr-url>   # optional; carried from the active.md row by
-                                    # /prm, cleared by /review_release on a live
-                                    # run (see "The pending-release chain")
+                                    # /prm, cleared by release_clear.yml after a
+                                    # live release (see "The pending-release chain")
 - summary: <what landed, gotchas, follow-ups — free-form bullets>
 
 ## Original prompt
@@ -1030,11 +1076,14 @@ Dry run by default: it prints the record path, the prompt it will remove, every
 registry entry it will drop, the shadow row it would append, and the references
 it found — and writes nothing. `--apply` does it.
 
-- **The prompt resolves anywhere it can be.** `record --prompt` resolves under
-  `active/` only and no-ops in silence when it misses; `close` looks in
+- **The prompt resolves anywhere it can be.** `close` (and `record`) looks in
   `active/`, in the registries' own `prompt:` paths and in `draft/` (a task may
-  ship straight off a draft, which `record` cannot fold at all). `--prompt`
-  takes a repo-relative path or a bare filename.
+  ship straight off a draft). `--prompt` takes a repo-relative path or a bare
+  filename, and `record --prompt` refuses when it finds nothing rather than
+  writing a record without its fold — the fold carries a generated prompt's
+  `Source-key:` header and `maint-key` mark, which Brain's Homeostasis board
+  reads to show the task done (PyAutoMind#615). Neither verb overwrites an
+  existing record.
 - **It drops the `parked.md` / `planned.md` pointer too**, which `record` does
   not — only `active.md` was ever pruned.
 - **The shadow row is never inferred.** Only `--tier glance` feeds the window
